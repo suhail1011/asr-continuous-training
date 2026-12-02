@@ -58,7 +58,9 @@ jobs:
             configs="$INPUT_CONFIG"
             publish=$([ "$INPUT_PUBLISH" = "true" ] && echo --publish || true)
           else
-            # push to main: every changed config except the smoke test; the gate decides what is published
+            # push to main: every changed config except the smoke test; the gate decides what is published.
+            # A new branch has no "before" commit; nothing to compare, so nothing runs.
+            if [ -z "${BEFORE//0/}" ]; then echo "No previous commit to diff against; skipping."; exit 0; fi
             configs=$(git diff --name-only "$BEFORE" HEAD -- 'configs/*.yaml' | grep -v '^configs/smoke.yaml$' || true)
             publish=--publish
           fi
