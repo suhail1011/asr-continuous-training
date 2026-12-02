@@ -1,0 +1,38 @@
+# whisper-small, decoder LoRA on IMaSC. Fits a 6 GB GPU.
+name: whisper-small-ml
+
+data:
+  # Dataset commits on the Hugging Face Hub. Changing either changes the eval fingerprint,
+  # so published results stop being reused and the champion is re-evaluated.
+  imasc_revision: c3443fae8da8cc473b1f1b6ced73ae07b7d14529
+  fleurs_revision: 70bb2e84b976b7e960aa89f1c648e09c59f894dd
+  test_speakers: [Vidhya]
+  valid_speakers: [Sonu]
+
+train:
+  base_model: openai/whisper-small
+  use_lora: true
+  freeze_encoder: true
+  lora_r: 32
+  lora_alpha: 64
+  learning_rate: 1.0e-3   # LoRA on a small model tolerates a higher rate than the turbo run's 1e-4
+  warmup_steps: 100
+  max_steps: 2000
+  per_device_batch_size: 16
+  eval_steps: 500
+  max_eval_samples: 500   # in-training validation subset (speaker Sonu)
+
+eval:
+  splits: [test, test_fleurs]
+  max_samples: null       # full held-out speaker and full FLEURS test
+  batch_size: 16
+
+gate:
+  metric: wer
+  split: test
+  mode: significant       # challenger CI must sit entirely below the champion's
+  max_regression:
+    test_fleurs: 2.0      # out-of-domain WER may not get worse by more than 2 points
+
+publish:
+  repo_id: Suhail1011/whisper-small-malayalam

@@ -1,0 +1,24 @@
+name: CI
+
+# GitHub-hosted runners only. Never point a pull_request workflow at the self-hosted GPU runner.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --group dev          # core only: no torch, the stages are faked in tests
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+      - name: Validate configs
+        run: for c in configs/*.yaml; do uv run asr-ct validate "$c"; done

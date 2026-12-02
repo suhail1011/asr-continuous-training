@@ -1,0 +1,30 @@
+# End-to-end check of the pipeline in minutes: whisper-tiny, 10 steps, a few clips.
+# Never publish this (it is meant to be rejected or dry-run).
+name: smoke
+
+data:
+  imasc_revision: c3443fae8da8cc473b1f1b6ced73ae07b7d14529
+  fleurs_revision: 70bb2e84b976b7e960aa89f1c648e09c59f894dd
+  test_speakers: [Vidhya]
+  valid_speakers: [Sonu]
+
+train:
+  base_model: openai/whisper-tiny
+  max_steps: 10
+  per_device_batch_size: 2
+  eval_steps: 10
+  fp16: false
+  max_train_samples: 16
+  max_eval_samples: 8
+
+eval:
+  splits: [test, test_fleurs]
+  max_samples: 16
+  batch_size: 8
+
+gate:
+  mode: delta
+  min_improvement: 0.0
+
+publish:
+  repo_id: Suhail1011/whisper-tiny-ct-smoke

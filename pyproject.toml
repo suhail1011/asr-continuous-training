@@ -1,0 +1,47 @@
+[project]
+name = "asr-continuous-training"
+version = "0.1.0"
+description = "Continuous-training pipeline for Whisper: pinned data, tracked runs, a statistical eval gate and automatic model-card publishing"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "Suhail Ahamed" }]
+dependencies = [
+    "whisper-malayalam @ git+https://github.com/suhail1011/whisper-malayalam@43a94e7652d1e47acb7d433e0cffd6d27bcc00b1",
+    "pydantic>=2.7",
+    "pyyaml>=6",
+    "huggingface_hub>=0.30",
+]
+
+[project.optional-dependencies]
+# The GPU stack: training, evaluation and MLflow tracking. CI's unit tests run without it.
+train = [
+    "whisper-malayalam[train] @ git+https://github.com/suhail1011/whisper-malayalam@43a94e7652d1e47acb7d433e0cffd6d27bcc00b1",
+    "mlflow>=2.16",
+]
+
+[project.scripts]
+asr-ct = "asr_ct.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/asr_ct"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

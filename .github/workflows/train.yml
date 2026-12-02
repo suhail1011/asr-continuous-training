@@ -1,0 +1,68 @@
+name: Train
+
+# Continuous training on a self-hosted GPU runner (labels: self-hosted, linux, gpu).
+# Triggers: manual dispatch, or a push to main that changes a config. No pull_request trigger,
+# so code from forks never reaches the runner through this workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        description: "Pipeline config"
+        default: configs/whisper-small-ml.yaml
+      publish:
+        description: "Upload to the Hub if the gate promotes"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["configs/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: train          # one GPU: queue runs, never cancel one mid-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    if: github.repository == 'suhail1011/asr-continuous-training'
+    runs-on: [self-hosted, linux, gpu]
+    timeout-minutes: 720
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      # Outside the workspace: actions/checkout cleans untracked files, which would wipe runs and the MLflow store.
+      CT_HOME: ${{ vars.CT_HOME || '~/asr-ct' }}
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+      INPUT_CONFIG: ${{ inputs.config }}
+      INPUT_PUBLISH: ${{ inputs.publish }}
+      EVENT: ${{ github.event_name }}
+      BEFORE: ${{ github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra train
+      - name: Run pipeline
+        shell: bash
+        run: |
+          set -euo pipefail
+          home="${CT_HOME/#\~/$HOME}"
+          mkdir -p "$home/runs"
+          export MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI:-sqlite:///$home/mlflow.db}"
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            configs="$INPUT_CONFIG"
+            publish=$([ "$INPUT_PUBLISH" = "true" ] && echo --publish || true)
+          else
+            # push to main: every changed config except the smoke test; the gate decides what is published
+            configs=$(git diff --name-only "$BEFORE" HEAD -- 'configs/*.yaml' | grep -v '^configs/smoke.yaml$' || true)
+            publish=--publish
+          fi
+          for c in $configs; do
+            [ -f "$c" ] || continue
+            uv run asr-ct run "$c" $publish --runs-dir "$home/runs"
+          done
