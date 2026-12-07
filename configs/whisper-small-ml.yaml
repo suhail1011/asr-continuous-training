@@ -18,14 +18,15 @@ train:
   learning_rate: 1.0e-3   # LoRA on a small model tolerates a higher rate than the turbo run's 1e-4
   warmup_steps: 100
   max_steps: 2000
-  per_device_batch_size: 16
+  per_device_batch_size: 8        # x2 accumulation = effective 16; 16 per step overflows 6 GB in validation
+  gradient_accumulation_steps: 2
   eval_steps: 500
-  max_eval_samples: 500   # in-training validation subset (speaker Sonu)
+  max_eval_samples: 200   # in-training validation subset (speaker Sonu); 500 spilled past 6 GB VRAM and slowed to hours
 
 eval:
   splits: [test, test_fleurs]
   max_samples: null       # full held-out speaker and full FLEURS test
-  batch_size: 16
+  batch_size: 4           # zero-shot whisper-small hallucinates long outputs; batch 16 needs 6.7 GB (> 6 GB VRAM)
 
 gate:
   metric: wer
