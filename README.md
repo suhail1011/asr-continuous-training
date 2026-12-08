@@ -84,6 +84,30 @@ romanized, partly hallucinated text.
   or re-evaluation; the gate was re-run and gave the identical decision). The manifest keeps the original
   stage times and records the resume (time, pipeline commit) separately.
 
+### Continuous training in action: a config change promoted by the gate
+
+On 8 Dec 2026 one training setting was changed, `max_steps: 2000 → 3000` (validation WER was still falling
+at step 2000), and pushed to `main`. The `Train` workflow ran on the self-hosted runner (the same RTX 1000
+Ada laptop), with no manual step:
+
+- The champion `Suhail1011/whisper-small-malayalam@46b5b72` was found on the Hub. Its results and the
+  zero-shot reference were **reused** (same eval fingerprint), so only the challenger was evaluated.
+- Training took 1 h 42 min (6148 s) and evaluation 1 h 07 min (4005 s), versus 5.4 h of evaluation in
+  the first run.
+- **Gate: PROMOTE**, and the new model was published as the next revision of the same repo
+  ([commit 109bb2e](https://huggingface.co/Suhail1011/whisper-small-malayalam/commit/109bb2e595f28cf70bea3d257d8d7e4dd2e9ffc2)).
+
+| Test set | Champion (2000 steps) | Challenger (3000 steps) |
+|---|---|---|
+| IMaSC held-out speaker, WER | 22.63 [21.91–23.36] | **18.23 [17.61–18.90]** |
+| IMaSC held-out speaker, CER | 3.44 [3.30–3.58] | **2.75 [2.63–2.87]** |
+| FLEURS, WER | 50.21 [48.79–51.60] | 50.15 [48.64–51.53] |
+| FLEURS, CER | 16.60 [15.49–17.76] | 16.33 [15.11–17.49] |
+
+Test WER: the challenger's CI lies entirely below the champion's (`significant` mode). FLEURS, which the
+gate only guards against regression (at most 2 WER points), stayed level.
+Run `whisper-small-ml-20261208-172742-9e20fbf6d7d1`, pipeline commit `e6a382c`.
+
 **Fitting into 6 GB.** An earlier dry run (evaluation batch 16, 500 validation clips) slowed down as it
 went: validation passes took 11 min, then 66 min, 107 min and 7.5 h, and the zero-shot evaluation was
 heading for ~30 h. On Windows/WSL, exceeding VRAM does not fail; it spills into shared system memory.
