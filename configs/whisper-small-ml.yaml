@@ -17,7 +17,7 @@ train:
   lora_alpha: 64
   learning_rate: 1.0e-3   # LoRA on a small model tolerates a higher rate than the turbo run's 1e-4
   warmup_steps: 100
-  max_steps: 2000
+  max_steps: 3000         # was 2000; validation WER was still falling at step 2000 (32.0 -> 26.9)
   per_device_batch_size: 8        # x2 accumulation = effective 16; 16 per step overflows 6 GB in validation
   gradient_accumulation_steps: 2
   eval_steps: 500
