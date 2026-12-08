@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from conftest import entry
 
 from asr_ct.pipeline import Champion, run_pipeline
@@ -125,3 +126,45 @@ def test_fleurs_regression_against_champion_blocks(cfg, tmp_path):
     stages = FakeStages({"challenger": (40, 66)}, champ)  # better on IMaSC, 4 points worse on FLEURS
     res = run_pipeline(cfg, stages, runs_dir=tmp_path, dry_run=False)
     assert not res.decision.promote and "test_fleurs" in res.decision.reason
+
+
+def test_resume_reuses_model_and_keeps_original_record(cfg, tmp_path):
+    scores = {"challenger": (40, 60), "openai/whisper-tiny": (90, 95)}
+    first = run_pipeline(cfg, FakeStages(scores), runs_dir=tmp_path, dry_run=True, provenance={"pipeline_commit": "a"})
+    original_train = first.manifest["stages"]["train"]
+
+    stages = FakeStages(scores)
+    res = run_pipeline(
+        cfg, stages, runs_dir=tmp_path, dry_run=False, resume=first.run_id, provenance={"pipeline_commit": "b"}
+    )
+
+    assert res.run_id == first.run_id and res.run_dir == first.run_dir
+    assert stages.trained == 0  # the first run's model is reused
+    assert stages.published and stages.published[0]["model_dir"] == Path(first.manifest["model_dir"])
+    # evaluation goes through the stage again (which skips jobs already in the run's eval_raw.json)
+    assert set(stages.evaluated[0]) == {"challenger", "openai/whisper-tiny"}
+    m = json.loads((first.run_dir / "manifest.json").read_text())
+    assert m["stages"]["train"] == original_train and m["provenance"] == {"pipeline_commit": "a"}
+    assert m["started"] == first.manifest["started"] and m["dry_run"] is False
+    [resumed] = m["resumed"]
+    assert resumed["provenance"] == {"pipeline_commit": "b"} and resumed["dry_run"] is False
+    assert resumed["previous_finished"] == first.manifest["finished"]
+    assert resumed["stages"]["train"] == {"reused": first.manifest["model_dir"]}
+    assert "evaluate" in resumed["stages"] and "publish" in resumed["stages"]
+    assert json.loads(stages.published[0]["files"]["results.json"])["run_id"] == first.run_id
+
+
+def test_resume_refuses_a_changed_config(cfg, tmp_path):
+    first = run_pipeline(cfg, FakeStages({"challenger": (40, 60), "openai/whisper-tiny": (90, 95)}), runs_dir=tmp_path)
+    changed = cfg.model_copy(deep=True)
+    changed.train["max_steps"] = 12345
+    assert changed.config_hash() != cfg.config_hash()
+    with pytest.raises(ValueError, match="config_hash"):
+        run_pipeline(changed, FakeStages({}), runs_dir=tmp_path, resume=first.run_id)
+
+
+def test_resume_needs_an_existing_run_and_no_model(cfg, tmp_path):
+    with pytest.raises(ValueError, match="no manifest"):
+        run_pipeline(cfg, FakeStages({}), runs_dir=tmp_path, resume="nope")
+    with pytest.raises(ValueError, match="cannot be combined"):
+        run_pipeline(cfg, FakeStages({}), runs_dir=tmp_path, resume="nope", model="/models/x")

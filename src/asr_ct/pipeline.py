@@ -85,6 +85,18 @@ def _reusable(champion: Champion, cfg: PipelineConfig) -> dict:
     return reuse
 
 
+def _load_resumable(run_dir: Path, cfg: PipelineConfig) -> dict[str, Any]:
+    """The manifest of an earlier run, if it was made with this exact config (else resuming would mix setups)."""
+    path = run_dir / "manifest.json"
+    if not path.exists():
+        raise ValueError(f"cannot resume: no manifest.json in {run_dir}")
+    manifest = json.loads(path.read_text())
+    for key, now in [("config_hash", cfg.config_hash()), ("eval_fingerprint", cfg.eval_fingerprint())]:
+        if manifest.get(key) != now:
+            raise ValueError(f"cannot resume {run_dir.name}: its {key} is {manifest.get(key)}, this config's is {now}")
+    return manifest
+
+
 def run_pipeline(
     cfg: PipelineConfig,
     stages: Stages,
@@ -95,23 +107,48 @@ def run_pipeline(
     tracker: Tracker | None = None,
     provenance: dict[str, Any] | None = None,
     card_notes: list[str] | None = None,
+    resume: str | None = None,
 ) -> RunResult:
-    """Run every stage. With `model`, skip training and gate that model instead. `dry_run` never uploads."""
+    """Run every stage. With `model`, skip training and gate that model instead. `dry_run` never uploads.
+
+    With `resume` (a run id under `runs_dir`), continue that run in its own directory: its trained model is
+    reused, evaluations already in its eval_raw.json are skipped by the evaluate stage, and the gate (and
+    publishing, if requested) run again. The manifest keeps the original stage times and provenance and
+    records this invocation under "resumed".
+    """
     tracker = tracker or NullTracker()
-    run_id = make_run_id(cfg)
-    run_dir = runs_dir / run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
+    if resume is not None:
+        if model is not None:
+            raise ValueError("resume and model cannot be combined: a resumed run uses its own model")
+        run_id = resume
+        run_dir = runs_dir / run_id
+        manifest = _load_resumable(run_dir, cfg)
+        manifest["dry_run"] = dry_run
+        resumed = {
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "dry_run": dry_run,
+            "previous_finished": manifest.pop("finished", None),
+            "provenance": provenance or {},
+            "stages": {},
+        }
+        manifest.setdefault("resumed", []).append(resumed)
+        stage_log: dict[str, Any] = resumed["stages"]
+    else:
+        run_id = make_run_id(cfg)
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest = {
+            "run_id": run_id,
+            "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "config_hash": cfg.config_hash(),
+            "eval_fingerprint": cfg.eval_fingerprint(),
+            "data": {"imasc_revision": cfg.data.imasc_revision, "fleurs_revision": cfg.data.fleurs_revision},
+            "provenance": provenance or {},
+            "dry_run": dry_run,
+            "stages": {},
+        }
+        stage_log = manifest["stages"]
     (run_dir / "config.yaml").write_text(yaml.safe_dump(cfg.model_dump(), sort_keys=False, allow_unicode=True))
-    manifest: dict[str, Any] = {
-        "run_id": run_id,
-        "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "config_hash": cfg.config_hash(),
-        "eval_fingerprint": cfg.eval_fingerprint(),
-        "data": {"imasc_revision": cfg.data.imasc_revision, "fleurs_revision": cfg.data.fleurs_revision},
-        "provenance": provenance or {},
-        "dry_run": dry_run,
-        "stages": {},
-    }
 
     def save() -> None:
         (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False, default=str))
@@ -120,21 +157,27 @@ def run_pipeline(
         print(f"[ct] {name} ...", flush=True)
         t0 = time.time()
         out = fn(*args, **kwargs)
-        manifest["stages"][name] = {"seconds": round(time.time() - t0, 1)}
+        stage_log[name] = {"seconds": round(time.time() - t0, 1)}
         save()
         return out
 
     with tracker.run(run_id):
         tracker.log_params({"config_hash": cfg.config_hash(), **_flat(cfg.model_dump())})
         tracker.set_tags({"eval_fingerprint": cfg.eval_fingerprint(), "dry_run": str(dry_run), **_flat(provenance)})
+        if resume is not None:
+            tracker.set_tags({"resumed": "true"})
         save()
 
-        # 1. Train (or take a given model)
-        if model is None:
+        # 1. Train (or take a given model, or the resumed run's model)
+        if resume is not None and manifest.get("model_dir") and Path(manifest["model_dir"]).exists():
+            # Keep the stored string: the evaluate stage keys finished jobs by this exact path.
+            model_dir = Path(manifest["model_dir"])
+            stage_log["train"] = {"reused": manifest["model_dir"]}
+        elif model is None:
             model_dir = timed("train", stages.train, cfg, run_dir / "train", tracker.trainer_report_to())
         else:
             model_dir = Path(model)
-            manifest["stages"]["train"] = {"skipped": True, "model": model}
+            stage_log["train"] = {"skipped": True, "model": model}
         manifest["model_dir"] = str(model_dir)
 
         # 2. Find the champion and what of its evaluation can be reused
@@ -155,8 +198,8 @@ def run_pipeline(
             results["models"][base] = reuse["base"]
         if champ_label and "champion" in reuse:
             results["models"][champ_label] = reuse["champion"]
-        manifest["stages"]["evaluate"]["evaluated"] = sorted(to_eval)
-        manifest["stages"]["evaluate"]["reused"] = sorted(reuse)
+        stage_log["evaluate"]["evaluated"] = sorted(to_eval)
+        stage_log["evaluate"]["reused"] = sorted(reuse)
         (run_dir / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
         for label, prefix in [(challenger, "challenger"), (base, "base"), (champ_label, "champion")]:
             if label:

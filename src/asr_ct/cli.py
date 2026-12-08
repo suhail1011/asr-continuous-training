@@ -51,6 +51,7 @@ def cmd_run(args) -> int:  # pragma: no cover - needs the GPU stack
         tracker=tracker,
         provenance=provenance.collect(cfg.base_model),
         card_notes=notes,
+        resume=args.resume,
     )
     d = result.decision
     verdict = "PROMOTE" if d.promote else "REJECT"
@@ -90,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--publish", action="store_true", help="upload to the Hub if the gate promotes")
     r.add_argument("--model", help="skip training and gate this model directory instead")
     r.add_argument("--runs-dir", default="runs")
+    r.add_argument(
+        "--resume",
+        metavar="RUN_ID",
+        help="continue that run in its directory: reuse its model and finished evaluations (same config only)",
+    )
     r.add_argument("--no-mlflow", action="store_true")
     r.add_argument("--note-file", action="append", help="markdown appended to the model card; repeatable")
     r.add_argument("--fail-on-reject", action="store_true", help="exit 3 when the gate rejects")
