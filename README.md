@@ -44,6 +44,7 @@ uv run asr-ct run configs/smoke.yaml       # whisper-tiny end to end in ~2 minut
 uv run asr-ct run configs/whisper-small-ml.yaml            # train, evaluate, gate; uploads nothing
 uv run asr-ct run configs/whisper-small-ml.yaml --publish  # upload if the gate promotes
 uv run asr-ct run configs/whisper-small-ml.yaml --model runs/<run>/train/final   # gate an existing model
+uv run asr-ct run configs/whisper-small-ml.yaml --resume <run> --publish        # finish/publish a run, reusing its model and evaluations
 uv run asr-ct gate runs/<run>/results.json --config configs/whisper-small-ml.yaml  # re-run the gate offline
 uv run mlflow ui --backend-store-uri sqlite:///mlflow.db  # browse runs
 ```
@@ -53,7 +54,43 @@ Each run writes `runs/<name>-<UTC time>-<config hash>/` with `config.yaml`, `man
 
 ## Results
 
-_Filled in from the first whisper-small run._
+First run, 7 Dec 2026: [`Suhail1011/whisper-small-malayalam`](https://huggingface.co/Suhail1011/whisper-small-malayalam)
+(run `whisper-small-ml-20261207-163138-1f643b41f29b`, config [`configs/whisper-small-ml.yaml`](configs/whisper-small-ml.yaml),
+decoder LoRA r=32 on `openai/whisper-small`, 2000 steps, effective batch 16).
+
+WER / CER in % (Malayalam-normalized), 95% bootstrap confidence intervals over utterances:
+
+| Test set | Model | WER | CER |
+|---|---|---|---|
+| IMaSC held-out speaker (n=3242) | `openai/whisper-small` zero-shot | 214.13 [200.56–227.65] | 152.08 [146.81–157.42] |
+| | **fine-tuned (this run)** | **22.63 [21.91–23.36]** | **3.44 [3.30–3.58]** |
+| FLEURS ml_in test, out-of-domain (n=958) | `openai/whisper-small` zero-shot | 338.85 [310.75–369.38] | 165.43 [154.65–178.44] |
+| | **fine-tuned (this run)** | **50.21 [48.79–51.60]** | **16.60 [15.49–17.76]** |
+
+Zero-shot whisper-small scores above 100% because it does not write Malayalam: it emits long,
+romanized, partly hallucinated text.
+
+- **Gate: PROMOTE.** Nothing was published yet, so the reference was zero-shot `openai/whisper-small`.
+  `significant` mode on test WER: the challenger's CI lies entirely below the reference's.
+  FLEURS regression check (may lose at most 2 WER points): passed.
+- **Run time** on an NVIDIA RTX 1000 Ada Laptop GPU (6 GB): training 55 min (3290 s, including four
+  validation passes); evaluation 5.4 h (19397 s), of which ~1.5 h for the fine-tuned model and ~3.9 h
+  for the zero-shot reference. Later runs reuse the published reference and champion results
+  (same eval fingerprint `ca08f6526a60c7da`), so they only evaluate the challenger.
+- **Provenance:** clean tree at pipeline commit `c846650`, pinned IMaSC and FLEURS revisions, base model
+  revision, library versions and GPU are in the run's `manifest.json`, which is published with the model.
+- **How it was published:** the pipeline ran dry first; the same run was then published with
+  `--resume <run> --publish`, which reused its trained model and finished evaluations (no retraining
+  or re-evaluation; the gate was re-run and gave the identical decision). The manifest keeps the original
+  stage times and records the resume (time, pipeline commit) separately.
+
+**Fitting into 6 GB.** An earlier dry run (evaluation batch 16, 500 validation clips) slowed down as it
+went: validation passes took 11 min, then 66 min, 107 min and 7.5 h, and the zero-shot evaluation was
+heading for ~30 h. On Windows/WSL, exceeding VRAM does not fail; it spills into shared system memory.
+Measured on 64 test clips, zero-shot whisper-small at evaluation batch 16 needed 6.67 GB (0.11 clips/s);
+at batch 4, 2.05 GB (0.37 clips/s). The config now uses evaluation batch 4 and 200 validation clips
+(training batch 8 × 2 gradient accumulation); a 60-step pilot confirmed steady validation times before
+the full run, and in the full run each validation pass took 4–8 minutes.
 
 ## CI/CD
 

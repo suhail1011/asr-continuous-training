@@ -4,6 +4,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:   # re-run on demand, e.g. after a `[skip ci]` push to main
 
 permissions:
   contents: read
